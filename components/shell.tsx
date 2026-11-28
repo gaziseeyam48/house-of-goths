@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PackageCheck,
   Receipt,
   Settings,
   ShieldCheck,
@@ -28,6 +29,7 @@ const NAV_GROUPS = [
     label: "Operations",
     items: [
       { href: "/", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/processing", label: "Processing Queue", icon: PackageCheck },
       { href: "/orders", label: "Orders", icon: ShoppingBag },
       { href: "/preorders", label: "Pre-orders", icon: Clock },
       { href: "/customers", label: "Customers", icon: Users },
