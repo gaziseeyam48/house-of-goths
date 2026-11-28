@@ -4,8 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Shell } from "@/components/shell";
 import { Pagination } from "@/components/pagination";
 import { supabase } from "@/lib/supabase";
+import { money } from "@/lib/money";
 
-type Product = { id: string; name: string; sku: string };
+type Product = {
+  id: string;
+  name: string;
+  sku: string;
+  purchase_price: number;
+};
 type Purchase = {
   id: string;
   purchase_number: string;
@@ -25,13 +31,22 @@ export default function Purchases() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
 
+  // Form state
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [unitCost, setUnitCost] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [purchaseDate, setPurchaseDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA"),
+  );
+  const [supplier, setSupplier] = useState("");
+
   async function load() {
     setLoading(true);
     setErr("");
     const [p, x] = await Promise.all([
       supabase
         .from("products")
-        .select("id,name,sku")
+        .select("id,name,sku,purchase_price")
         .is("archived_at", null)
         .order("name", { ascending: true }),
       supabase
@@ -49,23 +64,39 @@ export default function Purchases() {
     load();
   }, []);
 
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedProductId) ?? null,
+    [products, selectedProductId],
+  );
+
+  const parsedCost = unitCost === "" ? NaN : Number(unitCost);
+  const costChanged =
+    selectedProduct !== null &&
+    !Number.isNaN(parsedCost) &&
+    parsedCost >= 0 &&
+    parsedCost !== Number(selectedProduct.purchase_price);
+
+  function handleProductChange(id: string) {
+    setSelectedProductId(id);
+    const prod = products.find((p) => p.id === id);
+    setUnitCost(prod ? String(prod.purchase_price) : "");
+  }
+
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setErr("");
     setMsg("");
-    const f = new FormData(e.currentTarget);
-    const product = String(f.get("product"));
-    const quantity = Number(f.get("quantity"));
-    const cost = Number(f.get("cost"));
-    if (!product || quantity < 1 || cost < 0) {
+    const qty = Number(quantity);
+    const cost = Number(unitCost);
+    if (!selectedProductId || qty < 1 || unitCost === "" || Number.isNaN(cost) || cost < 0) {
       setErr("Choose a product and enter a valid quantity and cost.");
       return;
     }
     const { error } = await supabase.rpc("create_stock_purchase", {
-      p_supplier: f.get("supplier") || null,
-      p_date: f.get("date"),
+      p_supplier: supplier.trim() || null,
+      p_date: purchaseDate,
       p_notes: null,
-      p_items: [{ product_id: product, quantity, unit_cost: cost }],
+      p_items: [{ product_id: selectedProductId, quantity: qty, unit_cost: cost }],
     });
     if (error) {
       setErr(error.message);
@@ -73,6 +104,11 @@ export default function Purchases() {
     }
     setMsg("Stock purchase recorded and inventory updated.");
     setOpen(false);
+    setSelectedProductId("");
+    setUnitCost("");
+    setQuantity("");
+    setSupplier("");
+    setPurchaseDate(new Date().toLocaleDateString("en-CA"));
     load();
   }
 
@@ -105,7 +141,12 @@ export default function Purchases() {
           <div className="form-row">
             <div className="field">
               <label>Product</label>
-              <select name="product" required>
+              <select
+                name="product"
+                value={selectedProductId}
+                onChange={(e) => handleProductChange(e.target.value)}
+                required
+              >
                 <option value="">Select product</option>
                 {products.map((p) => (
                   <option value={p.id} key={p.id}>
@@ -116,27 +157,62 @@ export default function Purchases() {
             </div>
             <div className="field">
               <label>Quantity</label>
-              <input name="quantity" type="number" min="1" required />
+              <input
+                name="quantity"
+                type="number"
+                min="1"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                required
+              />
             </div>
           </div>
           <div className="form-row">
             <div className="field">
               <label>Unit purchase cost</label>
-              <input name="cost" type="number" min="0" step=".01" required />
+              <input
+                name="cost"
+                type="number"
+                min="0"
+                step=".01"
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
+                required
+              />
+              {costChanged && selectedProduct && (
+                <p
+                  className="hint"
+                  style={{
+                    margin: "4px 0 0",
+                    color: "var(--warn)",
+                    fontSize: 12,
+                  }}
+                >
+                  This will change <strong>{selectedProduct.name}</strong>&apos;s
+                  purchase price from{" "}
+                  <strong>{money(selectedProduct.purchase_price)}</strong> to{" "}
+                  <strong>{money(parsedCost)}</strong>.
+                </p>
+              )}
             </div>
             <div className="field">
               <label>Purchase date</label>
               <input
                 name="date"
                 type="date"
-                defaultValue={new Date().toLocaleDateString("en-CA")}
+                value={purchaseDate}
+                onChange={(e) => setPurchaseDate(e.target.value)}
                 required
               />
             </div>
           </div>
           <div className="field">
             <label>Supplier</label>
-            <input name="supplier" />
+            <input
+              name="supplier"
+              value={supplier}
+              onChange={(e) => setSupplier(e.target.value)}
+            />
           </div>
           <button className="primary">Record stock purchase</button>
         </form>
