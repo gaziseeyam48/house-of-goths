@@ -48,6 +48,15 @@ type DraftLine = {
   quantity: number;
 };
 
+type ConfirmAction = {
+  orderId: string;
+  orderNumber: string;
+  currentStatus: string;
+  nextStatus: string;
+  label: string;
+  description: string;
+};
+
 const PAGE_SIZE = 15;
 
 export default function Orders() {
@@ -72,6 +81,11 @@ export default function Orders() {
     useState<PaymentOrderTarget | null>(null);
   const [detailOrderId, setDetailOrderId] = useState<string | null>(null);
   const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(
+    null,
+  );
+  const [transitioning, setTransitioning] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   // Filters & pagination
   const [search, setSearch] = useState("");
@@ -177,19 +191,97 @@ export default function Orders() {
     load();
   }
 
-  async function transition(id: string, status: string) {
+  async function executeTransition(action: ConfirmAction) {
     setErr("");
     setMsg("");
+    setTransitioning(true);
+
+    if (action.currentStatus === "new" && action.nextStatus === "processing") {
+      // Reserve stock first via 'confirmed', then move to 'processing'
+      const { error: confErr } = await supabase.rpc("transition_order", {
+        p_order: action.orderId,
+        p_next: "confirmed",
+      });
+      if (confErr) {
+        setTransitioning(false);
+        setConfirmAction(null);
+        setErr(confErr.message);
+        return;
+      }
+      const { error: procErr } = await supabase.rpc("transition_order", {
+        p_order: action.orderId,
+        p_next: "processing",
+      });
+      setTransitioning(false);
+      setConfirmAction(null);
+      if (procErr) {
+        setErr(procErr.message);
+        load();
+        return;
+      }
+      setMsg(`Order ${action.orderNumber} confirmed and moved to Processing.`);
+      load();
+      return;
+    }
+
     const { error } = await supabase.rpc("transition_order", {
-      p_order: id,
-      p_next: status,
+      p_order: action.orderId,
+      p_next: action.nextStatus,
     });
+    setTransitioning(false);
+    setConfirmAction(null);
     if (error) {
       setErr(error.message);
       return;
     }
-    setMsg(`Order marked ${status}.`);
+    setMsg(`Order ${action.orderNumber} marked ${action.nextStatus}.`);
     load();
+  }
+
+  function getStatusAction(o: Order): ConfirmAction | null {
+    if (o.status === "new") {
+      return {
+        orderId: o.id,
+        orderNumber: o.order_number,
+        currentStatus: o.status,
+        nextStatus: "processing",
+        label: "Confirm",
+        description:
+          "This will reserve stock for this order and move its status to Processing.",
+      };
+    }
+    if (o.status === "confirmed") {
+      return {
+        orderId: o.id,
+        orderNumber: o.order_number,
+        currentStatus: o.status,
+        nextStatus: "processing",
+        label: "Mark as Processing",
+        description: "This will move the order status to Processing.",
+      };
+    }
+    if (o.status === "processing") {
+      return {
+        orderId: o.id,
+        orderNumber: o.order_number,
+        currentStatus: o.status,
+        nextStatus: "shipped",
+        label: "Mark as Shipped",
+        description: "This will mark the order as Shipped.",
+      };
+    }
+    if (o.status === "shipped") {
+      return {
+        orderId: o.id,
+        orderNumber: o.order_number,
+        currentStatus: o.status,
+        nextStatus: "delivered",
+        label: "Mark as Delivered",
+        description:
+          "This will mark the order as Delivered and deduct reserved items from physical stock.",
+      };
+    }
+    return null;
   }
 
   const filtered = useMemo(() => {
@@ -485,60 +577,74 @@ export default function Orders() {
                         </div>
                       </td>
                       <td>{money(o.total)}</td>
-                      <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        {o.status === "new" && (
-                          <button
-                            className="secondary"
-                            onClick={() => transition(o.id, "confirmed")}
-                          >
-                            Confirm
-                          </button>
-                        )}
-                        {["confirmed", "processing", "shipped"].includes(
-                          o.status,
-                        ) && (
-                          <button
-                            className="secondary"
-                            onClick={() =>
-                              transition(
-                                o.id,
-                                o.status === "confirmed"
-                                  ? "processing"
-                                  : o.status === "processing"
-                                    ? "shipped"
-                                    : "delivered",
-                              )
-                            }
-                          >
-                            Advance
-                          </button>
-                        )}
+                      <td style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", position: "relative" }}>
+                        {(() => {
+                          const nextAction = getStatusAction(o);
+                          return (
+                            nextAction && (
+                              <button
+                                type="button"
+                                className="primary btn-sm"
+                                onClick={() => setConfirmAction(nextAction)}
+                              >
+                                {nextAction.label}
+                              </button>
+                            )
+                          );
+                        })()}
                         <button
-                          className="secondary"
+                          type="button"
+                          className="secondary btn-sm"
                           onClick={() => setDetailOrderId(o.id)}
                         >
-                          Details / Edit
+                          Edit
                         </button>
                         <button
-                          className="secondary"
+                          type="button"
+                          className="secondary btn-sm"
+                          aria-label="More actions"
                           onClick={() =>
-                            setActivePaymentOrder({
-                              id: o.id,
-                              order_number: o.order_number,
-                              status: o.status,
-                              total: o.total,
-                              customer_name: o.customers?.full_name ?? null,
-                            })
+                            setOpenMenuId((prev) => (prev === o.id ? null : o.id))
                           }
                         >
-                          Payments
+                          ⋯
                         </button>
-                        <button
-                          className="secondary"
-                          onClick={() => setInvoiceOrderId(o.id)}
-                        >
-                          Invoice
-                        </button>
+                        {openMenuId === o.id && (
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 6,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className="secondary btn-sm"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setActivePaymentOrder({
+                                  id: o.id,
+                                  order_number: o.order_number,
+                                  status: o.status,
+                                  total: o.total,
+                                  customer_name: o.customers?.full_name ?? null,
+                                });
+                              }}
+                            >
+                              Payments
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary btn-sm"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setInvoiceOrderId(o.id);
+                              }}
+                            >
+                              Invoice
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -592,6 +698,44 @@ export default function Orders() {
           orderId={invoiceOrderId}
           onClose={() => setInvoiceOrderId(null)}
         />
+      )}
+
+      {confirmAction && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !transitioning && setConfirmAction(null)}
+        >
+          <div
+            className="card modal"
+            style={{ width: "min(440px, 100%)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 style={{ margin: "0 0 8px", fontSize: 18, color: "#fff" }}>
+              {confirmAction.label} — {confirmAction.orderNumber}?
+            </h2>
+            <p className="hint" style={{ margin: "0 0 18px", fontSize: 13.5 }}>
+              {confirmAction.description}
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={transitioning}
+                onClick={() => setConfirmAction(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={transitioning}
+                onClick={() => executeTransition(confirmAction)}
+              >
+                {transitioning ? "Updating..." : `Yes, ${confirmAction.label}`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </Shell>
   );

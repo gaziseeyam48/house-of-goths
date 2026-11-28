@@ -72,7 +72,7 @@ export default function ProcessingQueuePage() {
       .select(
         "id,order_number,kind,status,order_date,subtotal,delivery_charge,total,payment_method,delivery_address,customer_notes,internal_notes,customers(full_name,phone,address),order_items(id,quantity,selling_price,products(name,sku)),payments(amount,kind)",
       )
-      .in("status", ["confirmed", "ready_for_fulfillment"])
+      .in("status", ["processing", "confirmed", "ready_for_fulfillment"])
       .order("order_date", { ascending: true })
       .order("created_at", { ascending: true });
 
@@ -99,13 +99,19 @@ export default function ProcessingQueuePage() {
     );
   }, [orders, search]);
 
-  async function markProcessing(order: ProcessingOrder) {
+  async function advanceOrder(order: ProcessingOrder) {
+    const nextStatus = order.status === "processing" ? "shipped" : "processing";
+    const actionLabel =
+      nextStatus === "shipped" ? "Mark as Shipped" : "Mark as Processing";
+    if (!window.confirm(`${actionLabel} for order ${order.order_number}?`)) {
+      return;
+    }
     setErr("");
     setMsg("");
     setUpdatingId(order.id);
     const { error } = await supabase.rpc("transition_order", {
       p_order: order.id,
-      p_next: "processing",
+      p_next: nextStatus,
     });
     setUpdatingId(null);
 
@@ -114,7 +120,7 @@ export default function ProcessingQueuePage() {
       return;
     }
 
-    setMsg(`Order ${order.order_number} marked as Processing.`);
+    setMsg(`Order ${order.order_number} marked as ${nextStatus}.`);
     setSelected(null);
     load();
   }
@@ -221,7 +227,9 @@ export default function ProcessingQueuePage() {
                     <span className="badge good">
                       {o.status === "ready_for_fulfillment"
                         ? "Ready (Pre-order)"
-                        : "Confirmed"}
+                        : o.status === "processing"
+                          ? "Processing"
+                          : "Confirmed"}
                     </span>
                     <span className="hint" style={{ margin: 0 }}>
                       {o.order_date}
@@ -304,7 +312,9 @@ export default function ProcessingQueuePage() {
                         <span className="badge good">
                           {selected.status === "ready_for_fulfillment"
                             ? "Ready for fulfillment"
-                            : "Confirmed"}
+                            : selected.status === "processing"
+                              ? "Processing"
+                              : "Confirmed"}
                         </span>
                       </div>
                       <p className="hint" style={{ margin: "4px 0 0" }}>
@@ -512,13 +522,15 @@ export default function ProcessingQueuePage() {
                       type="button"
                       className="primary"
                       disabled={updatingId === selected.id}
-                      onClick={() => markProcessing(selected)}
+                      onClick={() => advanceOrder(selected)}
                     >
                       <CheckCircle2 size={16} />
                       <span>
                         {updatingId === selected.id
                           ? "Updating..."
-                          : "Mark as Processing"}
+                          : selected.status === "processing"
+                            ? "Mark as Shipped"
+                            : "Mark as Processing"}
                       </span>
                     </button>
                   </div>
